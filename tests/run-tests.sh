@@ -178,6 +178,16 @@ check "reports an Include inside a Match block" \
 printf '%s\n' "Include /etc/ssh/extra.conf" >"${TMP}/sshd_include_other"
 check "reports an Include of another file" \
     grep -q 'Include /etc/ssh/extra.conf pulls in' <<<"$(find_sshd_conflicts "${TMP}/sshd_include_other")"
+printf '%s\n' "Include /etc/ssh/sshd_config.d/*.conf /etc/ssh/extra.conf" >"${TMP}/sshd_include_two"
+check "reports an Include with an extra path" \
+    grep -q 'Include /etc/ssh/sshd_config.d/\*.conf /etc/ssh/extra.conf pulls in' <<<"$(find_sshd_conflicts "${TMP}/sshd_include_two")"
+printf '%s\n' "Include /etc/ssh/sshd_config.d/*.conf  " >"${TMP}/sshd_include_trailing"
+check_eq "accepts the standard Include with trailing spaces" "" "$(find_sshd_conflicts "${TMP}/sshd_include_trailing")"
+printf '%s\n' "Match Address 10.0.0.0/8" "    AuthorizedKeysFile /etc/ssh/keys/%u" >"${TMP}/sshd_match_keys"
+check "reports a key file inside a Match block" \
+    grep -q 'AuthorizedKeysFile inside a Match block' <<<"$(find_sshd_conflicts "${TMP}/sshd_match_keys")"
+printf '%s\n' "AllowUsers root" "DenyGroups nogroup" >"${TMP}/sshd_allow"
+check_eq "reports user allow and deny lists" 2 "$(find_sshd_conflicts "${TMP}/sshd_allow" | grep -c 'restricts which users')"
 
 echo "# Rendered SSH drop-in"
 rendered=$(render_sshd_dropin 20202)

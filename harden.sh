@@ -253,9 +253,11 @@ ensure_sshd_runtime_dir() {
 }
 
 # Prints file:line entries in sshd configuration files that harden.sh cannot
-# override: extra listening ports, which are cumulative, authentication
-# settings inside Match blocks, which apply on top of the global drop-in, and
-# Include lines other than Ubuntu's standard one, whose files are not checked.
+# override: extra listening ports, which are cumulative, authentication and
+# key file settings inside Match blocks, which apply on top of the global
+# drop-in, user allow and deny lists, which could shut out the app user, and
+# any Include other than Ubuntu's standard one-path line, whose files are not
+# checked.
 find_sshd_conflicts() {
     (($# > 0)) || return 0
     awk -v std_include="${SSHD_DROPIN_DIR}/*.conf" '
@@ -263,13 +265,20 @@ find_sshd_conflicts() {
         {
             line = $0
             sub(/^[ \t]+/, "", line)
+            sub(/[ \t]+$/, "", line)
             if (line == "" || substr(line, 1, 1) == "#") next
             n = split(line, f, /[ \t]*=[ \t]*|[ \t]+/)
             key = tolower(f[1])
             value = (n > 1) ? f[2] : ""
+            args = line
+            sub(/^[^ \t=]+[ \t]*=?[ \t]*/, "", args)
         }
-        key == "include" && (in_match || value != std_include) {
-            print FILENAME ":" FNR ": Include " value " pulls in settings harden.sh does not check"
+        key == "include" && (in_match || n != 2 || value != std_include) {
+            print FILENAME ":" FNR ": Include " args " pulls in settings harden.sh does not check"
+            next
+        }
+        key ~ /^(allowusers|allowgroups|denyusers|denygroups)$/ {
+            print FILENAME ":" FNR ": " f[1] " restricts which users may log in"
             next
         }
         key == "match" { in_match = 1; next }
@@ -278,7 +287,7 @@ find_sshd_conflicts() {
             print FILENAME ":" FNR ": ListenAddress " value " adds a listening port"
             next
         }
-        in_match && key ~ /^(passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication|permitrootlogin|permitemptypasswords|pubkeyauthentication|authenticationmethods)$/ {
+        in_match && key ~ /^(passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication|permitrootlogin|permitemptypasswords|pubkeyauthentication|authenticationmethods|authorizedkeysfile)$/ {
             print FILENAME ":" FNR ": " f[1] " inside a Match block"
         }
     ' "$@"
