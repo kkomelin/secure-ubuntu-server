@@ -143,7 +143,7 @@ check "accepts CRLF line endings" run_fetch 0 "${KEY1}"$'\r\n'
 check_eq "strips carriage returns" "$KEY1" "$(cat "${TMP}/keys")"
 
 echo "# Effective SSH settings"
-policy_ok=$'port 20202\npubkeyauthentication yes\npermitemptypasswords no\npasswordauthentication no\nkbdinteractiveauthentication no\npermitrootlogin no\nauthenticationmethods any'
+policy_ok=$'port 20202\npubkeyauthentication yes\npermitemptypasswords no\npasswordauthentication no\nkbdinteractiveauthentication no\npermitrootlogin no\nauthenticationmethods any\nauthorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2'
 check_eq "accepts the intended policy" "" "$(check_sshd_settings 20202 <<<"$policy_ok")"
 out=$(check_sshd_settings 20202 <<<"${policy_ok/passwordauthentication no/passwordauthentication yes}")
 check "reports password login enabled by another file" grep -q '^passwordauthentication' <<<"$out"
@@ -151,6 +151,8 @@ out=$(check_sshd_settings 20202 <<<"${policy_ok/permitrootlogin no/permitrootlog
 check "reports root login left on" grep -q '^permitrootlogin' <<<"$out"
 out=$(check_sshd_settings 20202 <<<"port 22"$'\n'"$policy_ok")
 check "reports an extra listening port" grep -q '^port' <<<"$out"
+out=$(check_sshd_settings 20202 <<<"${policy_ok/authorizedkeysfile .ssh/authorizedkeysfile /etc/ssh/keys/%u}")
+check "reports keys read from another file" grep -q '^authorizedkeysfile' <<<"$out"
 
 echo "# SSH configuration conflicts"
 printf '%s\n' "# Port 22" "Include /etc/ssh/sshd_config.d/*.conf" "ListenAddress ::1" "ListenAddress 0.0.0.0" \
@@ -170,6 +172,12 @@ check_eq "leaves the cloud-init password snippet to the drop-in" "" "$(find_sshd
 printf '%s\n' "Match User x" >"${TMP}/match_only"
 check_eq "starts each file outside a Match block" "" \
     "$(find_sshd_conflicts "${TMP}/match_only" "${TMP}/50-cloud-init.conf")"
+printf '%s\n' "Match Address 10.0.0.0/8" "    Include /etc/ssh/provider-auth.conf" >"${TMP}/sshd_match_include"
+check "reports an Include inside a Match block" \
+    grep -q 'Include /etc/ssh/provider-auth.conf pulls in' <<<"$(find_sshd_conflicts "${TMP}/sshd_match_include")"
+printf '%s\n' "Include /etc/ssh/extra.conf" >"${TMP}/sshd_include_other"
+check "reports an Include of another file" \
+    grep -q 'Include /etc/ssh/extra.conf pulls in' <<<"$(find_sshd_conflicts "${TMP}/sshd_include_other")"
 
 echo "# Rendered SSH drop-in"
 rendered=$(render_sshd_dropin 20202)

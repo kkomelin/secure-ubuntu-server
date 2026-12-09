@@ -15,13 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Breaking:** the script supports Ubuntu 26.04 LTS only. Ubuntu 24.04 and other releases are refused.
 - Input and SSH keys are checked before anything changes. Keys come from `https://github.com/<user>.keys` and are validated with `ssh-keygen`, so jq is no longer needed for key parsing.
-- The GitHub username and SSH port are validated; ports 80 and 443 and ports used by other services are rejected.
-- SSH settings live in `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.conf`, which takes precedence over later snippets such as cloud-init's `50-cloud-init.conf`. Effective settings are verified with `sshd -T` before SSH restarts, socket-activated SSH is handled, and a failed check leaves SSH unchanged.
+- The GitHub username and SSH port are validated; ports 80 and 443 and ports used by other services, including other systemd socket units, are rejected.
+- SSH settings live in `/etc/ssh/sshd_config.d/00-secure-ubuntu-server.conf`, which takes precedence over later snippets such as cloud-init's `50-cloud-init.conf`. Effective settings, including where `app`'s keys are read from, are verified with `sshd -T` before SSH restarts. `Include` lines the script can't check are refused, socket-activated SSH is handled, and a failed check or restart leaves SSH on its previous settings.
 - SSH is hardened before UFW is enabled, so a failed SSH check never leaves the firewall blocking the old port.
 - The sudo rule moved to `/etc/sudoers.d/secure-ubuntu-server` and is validated with `visudo`.
-- Docker's repository uses the deb822 `docker.sources` format with the ASCII-armored `docker.asc` key, the native release suite, and a package availability check. A Docker repository that is already configured, as on providers' Docker images, is reused.
+- Docker's repository uses the deb822 `docker.sources` format with the ASCII-armored `docker.asc` key, the native release suite, and a package availability check. A Docker repository that is already configured in a `.list` or `.sources` file, as on providers' Docker images, is reused.
 - `vm.overcommit_memory` moved to `/etc/sysctl.d/90-secure-ubuntu-server.conf`.
-- Shared memory hardening targets `/dev/shm` with a `nosuid,nodev,noexec,mode=1777` entry and is applied immediately.
+- Shared memory hardening targets `/dev/shm` with a `nosuid,nodev,noexec,mode=1777` entry and is applied immediately. An existing shared memory entry in `/etc/fstab` is left unchanged, with a warning.
 - Fail2ban uses its own jail file in `/etc/fail2ban/jail.d/`, reads the systemd journal, and is tested and restarted by the script.
 - UFW is installed explicitly, sets the default incoming policy and labels its rules.
 - needrestart is configured through a `conf.d` snippet, and skipped when it isn't installed.

@@ -15,7 +15,7 @@ __Written for Ubuntu 26.04 LTS. Other releases, including 24.04, are refused.__
 - Harden SSH (custom port, key login only; no root, password, keyboard-interactive or empty-password login), checking the settings before applying them
 - Configure UFW firewall (SSH port, HTTP, HTTPS; other incoming traffic is denied)
 - Install and configure fail2ban against brute-force attacks, reading the systemd journal
-- Secure shared memory (`/dev/shm` without exec, suid or device files)
+- Secure shared memory (`/dev/shm` without exec, suid or device files), unless `/etc/fstab` already defines it, in which case the entry is left alone with a warning
 - Leave the reboot to you
 
 ## Usage

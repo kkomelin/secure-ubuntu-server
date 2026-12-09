@@ -154,10 +154,11 @@ check_tools() {
     ((${#missing[@]} == 0)) || die "Missing required tools: ${missing[*]}"
 }
 
-# Prints apt source files that point at Docker's repository.
+# Prints apt source files that point at Docker's repository. Only names apt
+# reads count, so leftovers such as docker.list.save are ignored.
 find_docker_sources() {
     local file
-    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
         if [[ -f $file ]] && grep -Eq '^[^#]*download\.docker\.com' "$file"; then
             printf '%s\n' "$file"
         fi
@@ -193,12 +194,18 @@ resolve_inputs() {
         || die "Invalid SSH port '${SSH_PORT}'. Use one number from 1 to 65535, other than 80 and 443."
 }
 
-# The SSH port may already be in use only by sshd itself or by systemd's
-# socket for ssh.socket.
+ssh_socket_listens_on() {
+    [[ $(systemctl show --property=Listen --value ssh.socket 2>/dev/null) == *":${1} (Stream)"* ]]
+}
+
+# The SSH port may already be in use only by sshd itself or by systemd on
+# behalf of ssh.socket, not by another socket unit.
 check_ssh_port_available() {
     local port=$1 listeners
     listeners=$(ss -Hltnp "( sport = :${port} )")
-    if [[ -n $listeners ]] && grep -Evq 'users:\(\("(sshd|systemd)"' <<<"$listeners"; then
+    [[ -n $listeners ]] || return 0
+    if grep -Evq 'users:\(\("(sshd|systemd)"' <<<"$listeners" \
+        || { grep -q 'users:(("systemd"' <<<"$listeners" && ! ssh_socket_listens_on "$port"; }; then
         die "Port ${port} is already used by another service:"$'\n'"${listeners}"
     fi
 }
@@ -246,11 +253,12 @@ ensure_sshd_runtime_dir() {
 }
 
 # Prints file:line entries in sshd configuration files that harden.sh cannot
-# override: extra listening ports, which are cumulative, and authentication
-# settings inside Match blocks, which apply on top of the global drop-in.
+# override: extra listening ports, which are cumulative, authentication
+# settings inside Match blocks, which apply on top of the global drop-in, and
+# Include lines other than Ubuntu's standard one, whose files are not checked.
 find_sshd_conflicts() {
     (($# > 0)) || return 0
-    awk '
+    awk -v std_include="${SSHD_DROPIN_DIR}/*.conf" '
         FNR == 1 { in_match = 0 }
         {
             line = $0
@@ -259,6 +267,10 @@ find_sshd_conflicts() {
             n = split(line, f, /[ \t]*=[ \t]*|[ \t]+/)
             key = tolower(f[1])
             value = (n > 1) ? f[2] : ""
+        }
+        key == "include" && (in_match || value != std_include) {
+            print FILENAME ":" FNR ": Include " value " pulls in settings harden.sh does not check"
+            next
         }
         key == "match" { in_match = 1; next }
         key == "port" { print FILENAME ":" FNR ": Port " value " adds a listening port"; next }
@@ -479,7 +491,8 @@ render_sshd_dropin() {
 check_sshd_settings() {
     local expected_port=$1 effective actual_ports pair key want have
     local -a wanted=(pubkeyauthentication=yes passwordauthentication=no kbdinteractiveauthentication=no
-        permitemptypasswords=no permitrootlogin=no authenticationmethods=any)
+        permitemptypasswords=no permitrootlogin=no authenticationmethods=any
+        authorizedkeysfile=.ssh/authorized_keys)
     effective=$(cat)
     actual_ports=$(awk '$1 == "port" { print $2 }' <<<"$effective" | sort -un | paste -sd' ' -)
     if [[ $actual_ports != "$expected_port" ]]; then
@@ -495,21 +508,23 @@ check_sshd_settings() {
     done
 }
 
+# Restarts SSH in mode $1 (socket or service). It runs inside conditions,
+# where errexit is off, so every step returns its failure explicitly.
 activate_sshd() {
-    if systemctl is-active --quiet ssh.socket; then
+    if [[ $1 == socket ]]; then
         # Socket activation: a generator turns the Port setting into the
         # socket's listeners, so reload units before restarting the socket.
-        systemctl daemon-reload
-        systemctl restart ssh.socket
-        systemctl try-restart ssh.service
+        systemctl daemon-reload || return 1
+        systemctl restart ssh.socket || return 1
+        systemctl try-restart ssh.service || return 1
     else
-        systemctl restart ssh.service
+        systemctl restart ssh.service || return 1
     fi
 }
 
 wait_for_listener() {
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        if ss -Hltn "( sport = :${1} )" | grep -q .; then
+        if [[ -n $(ss -Hltn "( sport = :${1} )") ]]; then
             return 0
         fi
         sleep 1
@@ -519,9 +534,9 @@ wait_for_listener() {
 
 # Writes the managed sshd drop-in, checks syntax and effective settings before
 # activation, then verifies the listener. Any failure removes the drop-in and
-# leaves SSH as it was. Open sessions survive the restart.
+# restarts SSH with its previous settings. Open sessions survive the restart.
 apply_sshd_config() {
-    local port=$1 user effective out problems=""
+    local port=$1 mode=service user effective out problems=""
     write_managed_file "$SSHD_DROPIN" 0644 root:root < <(render_sshd_dropin "$port")
     if ! sshd -t; then
         rm -f "$SSHD_DROPIN"
@@ -541,12 +556,18 @@ apply_sshd_config() {
         rm -f "$SSHD_DROPIN"
         die "SSH settings would not take effect as intended:"$'\n'"${problems}The new configuration was removed. SSH is unchanged."
     fi
+    # Remember the activation mode now: a failed restart changes what
+    # systemctl reports, and the rollback must use the original mode.
+    if systemctl is-active --quiet ssh.socket; then
+        mode=socket
+    fi
     log "Restarting SSH on port ${port}"
-    activate_sshd
-    if ! wait_for_listener "$port"; then
+    if ! activate_sshd "$mode" || ! wait_for_listener "$port"; then
         rm -f "$SSHD_DROPIN"
-        activate_sshd
-        die "SSH is not listening on port ${port}, so the new configuration was removed. SSH is back to its previous settings."
+        if activate_sshd "$mode"; then
+            die "SSH did not start on port ${port}, so the new configuration was removed and SSH was restarted with its previous settings."
+        fi
+        die "SSH did not start on port ${port}, and restarting it with its previous settings failed too. Use your open session or your provider's console: systemctl status ssh.${mode}"
     fi
 }
 
