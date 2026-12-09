@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-09
+
 ### Added
 
 - A fresh-server guard: the script refuses to run when the `app` user already exists or when it has already run.
@@ -44,3 +46,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fail2ban no longer depends on `/var/log/auth.log`.
 - The sysctl setting persists on systems without the `/etc/sysctl.d/99-sysctl.conf` link.
 - The shared memory entry targets the actual `/dev/shm` mount instead of the `/run/shm` alias, keeping `nodev`.
+
+[Unreleased]: https://github.com/kkomelin/secure-ubuntu-server/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/kkomelin/secure-ubuntu-server/releases/tag/v2.0.0

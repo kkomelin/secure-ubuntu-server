@@ -42,7 +42,7 @@ If not set, the script will prompt for each interactively. `SSH_PORT` defaults t
 The safest way is to download a revision you have reviewed, then run it:
 
 ```bash
-REV=main  # replace with a release tag or commit SHA you have reviewed
+REV=v2.0.0  # a release tag or commit SHA you have reviewed
 curl -fsSL -o harden.sh "https://raw.githubusercontent.com/kkomelin/secure-ubuntu-server/${REV}/harden.sh"
 less harden.sh
 bash harden.sh
