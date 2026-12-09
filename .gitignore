@@ -1,0 +1,7 @@
+# Local agent skills
+/.agents/skills/
+/.claude/skills/
+/skills-lock.json
+
+# Local plans
+/plans/
